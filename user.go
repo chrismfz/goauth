@@ -28,6 +28,9 @@ var (
 	ErrUserExists     = errors.New("goauth: username already exists")
 	ErrUserInactive   = errors.New("goauth: user account is inactive")
 	ErrBadCredentials = errors.New("goauth: invalid username or password")
+	// ErrUnsupportedHash: CreateWithHash was given something other than an
+	// Argon2id PHC string.
+	ErrUnsupportedHash = errors.New("goauth: password hash must be an argon2id PHC string")
 )
 
 // User represents a stored user account.
@@ -185,12 +188,32 @@ type TOTPEnrollment struct {
 // Create adds a new user with the given username, plaintext password, and roles.
 // The password is hashed with Argon2id before storage.
 func (s *UserStore) Create(username, password string, roles []string) error {
-	if roles == nil {
-		roles = []string{}
-	}
 	hash, err := argon2id.CreateHash(password, argon2id.DefaultParams)
 	if err != nil {
 		return fmt.Errorf("goauth: hash password: %w", err)
+	}
+	return s.create(username, hash, roles)
+}
+
+// CreateWithHash adds a user whose password is already hashed — for
+// migrating accounts from another store without resetting their passwords.
+// The hash must be an Argon2id PHC string ($argon2id$v=19$m=...,t=...,p=...$
+// salt$key), the only kind Authenticate verifies; anything else (bcrypt, a
+// typo) is refused with ErrUnsupportedHash, so a migrated account can never
+// end up with a hash nobody can log in with.
+func (s *UserStore) CreateWithHash(username, phcHash string, roles []string) error {
+	if !strings.HasPrefix(phcHash, "$argon2id$") {
+		return ErrUnsupportedHash
+	}
+	if _, _, _, err := argon2id.DecodeHash(phcHash); err != nil {
+		return fmt.Errorf("%w: %v", ErrUnsupportedHash, err)
+	}
+	return s.create(username, phcHash, roles)
+}
+
+func (s *UserStore) create(username, hash string, roles []string) error {
+	if roles == nil {
+		roles = []string{}
 	}
 	rolesJSON, err := json.Marshal(roles)
 	if err != nil {
