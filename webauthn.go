@@ -551,3 +551,31 @@ func (m *Manager) WebAuthnLoginFinishHandler() http.HandlerFunc {
 		})
 	}
 }
+
+// SignInAs establishes an authenticated session for username on this
+// request — without a password or a second factor. It is for a server-side
+// flow that has already authenticated the person by its own means (single
+// sign-on from a billing system, after a one-time token it issued): the
+// caller decides who may be signed in this way, and must never wire it to
+// anything a client controls directly. The session is an ordinary one: a
+// fresh token (no fixation), bound to the account's current epoch, so a
+// password change, disable or delete ends it; it carries no MFA proof.
+// via names the flow in the audit log ("sso:whmcs"). r must pass through
+// the session middleware (LoadAndSave).
+func (m *Manager) SignInAs(r *http.Request, username, via string) error {
+	if username == "" || len(username) > maxUsernameLen {
+		return ErrUserNotFound
+	}
+	if err := m.finalizeAuthenticatedSession(r, &User{Username: username}, false); err != nil {
+		return err
+	}
+	reason := "sso"
+	if via != "" {
+		reason = "sso:" + via
+	}
+	if len(reason) > 64 {
+		reason = reason[:64]
+	}
+	auditLog(m.db, LogEventSuccess, username, clientIP(r), reason)
+	return nil
+}
